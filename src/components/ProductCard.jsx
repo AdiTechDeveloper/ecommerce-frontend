@@ -5,7 +5,7 @@ import { ClockIcon } from './icons.jsx';
 import QtyStepper from './QtyStepper.jsx';
 
 // Compact card: square image, name (2 lines), price, ADD / stepper.
-export default function ProductCard({ product, onAdd }) {
+export default function ProductCard({ product, onAdd, onOpen }) {
   const p = product;
   const { cart, setQty } = useCart();
   const line = cart.items[p.id];
@@ -15,8 +15,11 @@ export default function ProductCard({ product, onAdd }) {
 
   return (
     <article className="flex flex-col rounded-xl border border-slate-200 bg-white p-2 sm:p-3">
-      <div
-        className={`relative grid aspect-square place-items-center overflow-hidden rounded-lg ${
+      <button
+        type="button"
+        onClick={() => onOpen?.(p)}
+        aria-label={`View details of ${p.name}`}
+        className={`relative grid aspect-square w-full place-items-center overflow-hidden rounded-lg ${
           p.in_stock ? '' : 'opacity-50'
         }`}
         style={{ background: tintFor(p.name) }}
@@ -40,14 +43,16 @@ export default function ProductCard({ product, onAdd }) {
             <span>OFF</span>
           </span>
         )}
-      </div>
+      </button>
 
       {/* Exactly 2 lines ki fixed height (mobile 16px x 2 = h-8, sm+ 18px x 2 = h-9): lamba naam "..." ke saath kat jayega, teesri line kabhi nahi dikhegi */}
       <h3
         title={p.name}
-        className="mt-1.5 line-clamp-2 h-8 overflow-hidden text-xs font-semibold leading-4 sm:h-9 sm:text-sm sm:leading-[18px]"
+        className="mt-1.5 h-8 overflow-hidden text-xs font-semibold leading-4 sm:h-9 sm:text-sm sm:leading-[18px]"
       >
-        {p.name}
+        <button type="button" onClick={() => onOpen?.(p)} className="line-clamp-2 block w-full text-left">
+          {p.name}
+        </button>
       </h3>
 
       <div className="mt-auto flex flex-col gap-1.5 pt-1.5 sm:gap-2 sm:pt-2 sm:flex-row sm:items-end sm:justify-between">

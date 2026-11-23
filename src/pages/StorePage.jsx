@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { clock, getCategories, getProducts, getStore } from '../api.js';
 import { useCart } from '../cart/CartContext.jsx';
@@ -7,6 +7,7 @@ import CartBar from '../components/CartBar.jsx';
 import { useOpenCart } from '../cart/CartDrawer.jsx';
 import { BackIcon } from '../components/icons.jsx';
 import ProductCard from '../components/ProductCard.jsx';
+import ProductDetailSheet from '../components/ProductDetailSheet.jsx';
 import SearchBox from '../components/SearchBox.jsx';
 import { usePincode } from '../pincode.js';
 import { tintFor } from '../tint.js';
@@ -64,6 +65,56 @@ function StorePage({ slug }) {
   const [conflict, setConflict] = useState(null); // product waiting for "start a new cart?" answer
   const reqId = useRef(0);
   const sentinel = useRef(null);
+
+  // Product detail dialog: URL me ?p=<id> rehta hai, isliye phone ka Back button dialog band karta hai
+  const openId = params.get('p');
+  const selected = useMemo(
+    () => (openId ? products.find((x) => String(x.id) === openId) || null : null),
+    [openId, products]
+  );
+  const pushedRef = useRef(false);
+
+  const openProduct = useCallback(
+    (p) => {
+      pushedRef.current = true;
+      setParams((prev) => {
+        const next = new URLSearchParams(prev);
+        next.set('p', String(p.id));
+        return next;
+      });
+    },
+    [setParams]
+  );
+
+  const closeProduct = useCallback(() => {
+    if (pushedRef.current && window.history.state && window.history.state.idx > 0) {
+      pushedRef.current = false;
+      navigate(-1); // dialog kholte waqt jo history entry judi thi wo hatao
+    } else {
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete('p');
+          return next;
+        },
+        { replace: true }
+      );
+    }
+  }, [navigate, setParams]);
+
+  // ?p= wala product list me nahi mila (jaise page reload) to param hata do
+  useEffect(() => {
+    if (openId && !selected && !loadingProducts) {
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete('p');
+          return next;
+        },
+        { replace: true }
+      );
+    }
+  }, [openId, selected, loadingProducts, setParams]);
 
   const goBack = () => {
     if (window.history.state && window.history.state.idx > 0) navigate(-1);
@@ -306,7 +357,7 @@ function StorePage({ slug }) {
           ) : (
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:gap-3 lg:grid-cols-4 xl:grid-cols-5">
               {products.map((p) => (
-                <ProductCard key={p.id} product={p} onAdd={onAdd} />
+                <ProductCard key={p.id} product={p} onAdd={onAdd} onOpen={openProduct} />
               ))}
 
               {loadingProducts &&
@@ -343,6 +394,18 @@ function StorePage({ slug }) {
       </div>
 
       <CartBar slug={slug} />
+
+      {/* Product detail: photos (swipe) + description + details + ADD. Conflict sheet se pehle,
+          taaki "pehle cart khaali karo" sheet iske upar dikhe */}
+      {selected && (
+        <ProductDetailSheet
+          key={selected.id}
+          slug={slug}
+          product={selected}
+          onClose={closeProduct}
+          onAdd={onAdd}
+        />
+      )}
 
       {/* One cart = one store: ya pehle wala order poora karo, ya cart khaali karo */}
       <BottomSheet open={!!conflict} onClose={() => setConflict(null)} title="Finish your current order first">

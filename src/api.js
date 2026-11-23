@@ -139,6 +139,18 @@ export const getProducts = (slug, params) =>
     data: (res.data || []).map((p) => ({ ...p, image: mediaUrl(p.image), image_url: mediaUrl(p.image_url) })),
   }));
 
+// Product detail page: saari photos (max 4), description, product information.
+// Price / stock list API (getProducts) se hi aate hain.
+export const getProductDetails = (slug, id) =>
+  get(`/stores/${slug}/products/${id}`).then((res) => ({
+    ...res,
+    data: res.data && {
+      ...res.data,
+      image: mediaUrl(res.data.image),
+      images: (res.data.images || []).map(mediaUrl).filter(Boolean),
+    },
+  }));
+
 // Location and pincode
 // GPS coordinates -> pincode, area, city, state
 export const reverseGeocode = (lat, lng) =>
