@@ -33,8 +33,14 @@ const FIELD_SETS = {
   ],
 };
 
-const inputCls =
-  'h-12 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-base outline-none placeholder:text-slate-400 focus:border-brand';
+// Border color is kept separate so it can turn red on error
+const inputBase =
+  'h-12 w-full rounded-xl border bg-white px-3.5 text-base outline-none placeholder:text-slate-400';
+const inputCls = (err) =>
+  `${inputBase} ${err ? 'border-tomato bg-red-50 focus:border-tomato' : 'border-slate-300 focus:border-brand'}`;
+
+const FieldError = ({ msg }) =>
+  msg ? <p className="px-1 text-xs font-semibold text-tomato">{msg}</p> : null;
 
 const joinLine1 = (label, f) => {
   const floor = f.floor.trim();
@@ -104,6 +110,8 @@ function useIsWide() {
 //
 // The map fills: area, city, pincode (always), and landmark + building (only while the customer has not typed there).
 // Floor is never filled. The exact pin (lat, lng) is saved with the address for the delivery partner.
+//
+// Errors: shown in a sticky banner at the top of the form AND under each wrong field (red).
 export default function AddressForm({ initial, loginMobile, isFirst, onSave, onCancel }) {
   const wide = useIsWide();
   const [f, setF] = useState(() => ({
@@ -127,22 +135,37 @@ export default function AddressForm({ initial, loginMobile, isFirst, onSave, onC
   );
   const [manual, setManual] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [errors, setErrors] = useState({}); // { building: '...', mobile: '...', general: '...' }
+  const bodyRef = useRef(null);
 
   // Boxes the customer typed in: the map never overwrites them.
   // An existing address is already "typed", so editing it never loses what is saved.
   const touched = useRef(initial ? { building: true, landmark: true } : {});
 
+  // Remove the error of the given fields (and the general server error)
+  const clearErr = (...keys) =>
+    setErrors((e) => {
+      if (!keys.some((k) => e[k])) return e;
+      const n = { ...e };
+      keys.forEach((k) => delete n[k]);
+      delete n.general;
+      return n;
+    });
+
   const set = (k) => (e) => {
     touched.current[k] = true;
+    clearErr(k);
     setF((s) => ({ ...s, [k]: e.target.value }));
   };
-  const setDigits = (k, max) => (e) =>
+  const setDigits = (k, max) => (e) => {
+    clearErr(k);
     setF((s) => ({ ...s, [k]: e.target.value.replace(/\D/g, '').slice(0, max) }));
+  };
 
   // Place picked on the map (pin moved or a search result chosen)
   const applyPlace = (d) => {
     setLastPos({ lat: d.lat, lng: d.lng });
+    clearErr('location', 'line2', 'pincode', 'city', ...(d.house ? ['building'] : []));
     setF((s) => ({
       ...s,
       pincode: d.pincode || s.pincode,
@@ -189,41 +212,68 @@ export default function AddressForm({ initial, loginMobile, isFirst, onSave, onC
 
   const fields = FIELD_SETS[f.label] || FIELD_SETS.other;
   const placeOk = /^\d{6}$/.test(f.pincode) && f.city.trim() && f.line2.trim();
-  const showManual = manual || !placeOk;
+  const showManual = manual || !placeOk || !!(errors.line2 || errors.pincode || errors.city);
 
   // The map found the spot but not the building name: ask the customer to type it
   const buildingMissing = !!lastPos && !touched.current.building && !f.building.trim();
 
-  const submit = async (e) => {
-    e.preventDefault();
-    if (busy) return;
-
-    for (const fd of fields) {
-      if (fd.required && !f[fd.k].trim()) {
-        return setError(`Please fill: ${fd.placeholder.replace(/ \*$/, '')}.`);
-      }
-    }
+  // Collects ALL errors at once: { fieldKey: message }
+  const validate = () => {
+    const e = {};
     const t = (v) => v.trim();
 
+    for (const fd of fields) {
+      if (fd.required && !t(f[fd.k])) {
+        e[fd.k] = `${fd.placeholder.replace(/ \*$/, '')} is required.`;
+      }
+    }
     // Real flat / society name, not a random word
-    const buildingError = checkBuilding(f.building, f.label);
-    if (buildingError) return setError(buildingError);
-
+    if (!e.building) {
+      const b = checkBuilding(f.building, f.label);
+      if (b) e.building = b;
+    }
     // The delivery partner navigates to this exact pin, so it is a must
     if (!lastPos) {
-      return setError('Please set your exact location on the map. The delivery partner uses this pin to reach you.');
+      e.location = 'Please set your exact location on the map. The delivery partner uses this pin to reach you.';
     }
+    if (!t(f.line2)) e.line2 = 'Enter area / street, or pick your location on the map.';
+    if (!/^\d{6}$/.test(f.pincode)) e.pincode = 'Enter a valid 6 digit pincode.';
+    if (!t(f.city)) e.city = 'Enter your city.';
+    if (!t(f.name)) e.name = 'Enter your name.';
+    if (!/^[6-9]\d{9}$/.test(f.mobile)) e.mobile = 'Enter a valid 10 digit mobile number (starting with 6-9).';
 
+    if (!e.building && joinLine1(f.label, f).length > 150) {
+      e.building = 'Address details are too long. Please shorten them.';
+    }
+    return e;
+  };
+
+  // Show errors, then scroll to + focus the first wrong field
+  const showErrors = (e) => {
+    setErrors(e);
+    requestAnimationFrame(() => {
+      const el = bodyRef.current?.querySelector('[data-err="true"]');
+      if (el) {
+        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        if (el.focus) el.focus({ preventScroll: true });
+      } else {
+        bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    });
+  };
+
+  const submit = async (ev) => {
+    ev.preventDefault();
+    if (busy) return;
+
+    const e = validate();
+    if (Object.keys(e).length) return showErrors(e);
+
+    const t = (v) => v.trim();
     const line1 = joinLine1(f.label, f);
-    if (line1.length > 150) return setError('Address details are too long. Please shorten them.');
-    if (!t(f.line2)) return setError('Pick your location on the map, or enter area / street.');
-    if (!/^\d{6}$/.test(f.pincode)) return setError('Enter a valid 6 digit pincode.');
-    if (!t(f.city)) return setError('Enter your city.');
-    if (!t(f.name)) return setError('Enter your name.');
-    if (!/^[6-9]\d{9}$/.test(f.mobile)) return setError('Enter a valid 10 digit mobile number.');
 
     setBusy(true);
-    setError('');
+    setErrors({});
     try {
       await onSave({
         label: f.label,
@@ -235,19 +285,22 @@ export default function AddressForm({ initial, loginMobile, isFirst, onSave, onC
         city: t(f.city),
         pincode: f.pincode,
         is_default: !!f.is_default,
-        // Exact spot, for the delivery partner and the tracking. Null if the address was typed by hand.
-        lat: lastPos ? Number(Number(lastPos.lat).toFixed(6)) : null,
-        lng: lastPos ? Number(Number(lastPos.lng).toFixed(6)) : null,
+        // Exact spot, for the delivery partner and the tracking.
+        lat: Number(Number(lastPos.lat).toFixed(6)),
+        lng: Number(Number(lastPos.lng).toFixed(6)),
       });
     } catch (err) {
-      setError(err.message);
       setBusy(false);
+      showErrors({ general: err.message || 'Could not save the address. Please try again.' });
     }
   };
+
+  const errorCount = Object.keys(errors).length;
 
   const formEl = (
     <form
       onSubmit={submit}
+      noValidate
       onClick={(e) => e.stopPropagation()}
       className={
         wide
@@ -272,31 +325,70 @@ export default function AddressForm({ initial, loginMobile, isFirst, onSave, onC
       </div>
 
       {/* Body */}
-      <div className="grid min-h-0 flex-1 content-start gap-3 overflow-y-auto px-4 py-4">
+      <div ref={bodyRef} className="grid min-h-0 flex-1 content-start gap-3 overflow-y-auto px-4 pb-4">
+        {/* Error banner: always visible at the top, even after scrolling */}
+        {errorCount > 0 && (
+          <div role="alert" className="sticky top-0 z-10 -mx-4 border-b border-red-200 bg-red-50 px-4 py-3">
+            {errors.general ? (
+              <p className="text-sm font-semibold text-tomato">{errors.general}</p>
+            ) : (
+              <>
+                <p className="text-sm font-extrabold text-tomato">
+                  {errorCount === 1 ? '' : `Please fix these ${errorCount} things:`}
+                </p>
+                <ul className="mt-1 list-disc pl-5 text-xs font-semibold text-tomato">
+                  {Object.values(errors).map((m, i) => (
+                    <li key={i}>{m}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+        )}
+        <div className="h-1" />
+
         {/* Phones: place picked on the map + Change */}
         {!wide && (
-          <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
-            <span className="grid size-9 shrink-0 place-items-center rounded-full bg-slate-800 text-white">
-              <svg viewBox="0 0 24 24" className="size-4" fill="currentColor" aria-hidden="true">
-                <path d="M12 2a7 7 0 00-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 00-7-7zm0 9.5A2.5 2.5 0 119.5 9 2.5 2.5 0 0112 11.5z" />
-              </svg>
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-extrabold">{f.line2 || 'Location not set'}</p>
-              <p className="truncate text-xs text-slate-500">{[f.city, f.pincode].filter(Boolean).join(' - ')}</p>
+          <div className="grid gap-1">
+            <div
+              data-err={!!errors.location}
+              tabIndex={-1}
+              className={`flex items-center gap-3 rounded-xl border p-3 outline-none ${
+                errors.location ? 'border-tomato bg-red-50' : 'border-slate-200 bg-slate-50'
+              }`}
+            >
+              <span className="grid size-9 shrink-0 place-items-center rounded-full bg-slate-800 text-white">
+                <svg viewBox="0 0 24 24" className="size-4" fill="currentColor" aria-hidden="true">
+                  <path d="M12 2a7 7 0 00-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 00-7-7zm0 9.5A2.5 2.5 0 119.5 9 2.5 2.5 0 0112 11.5z" />
+                </svg>
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-extrabold">{f.line2 || 'Location not set'}</p>
+                <p className="truncate text-xs text-slate-500">{[f.city, f.pincode].filter(Boolean).join(' - ')}</p>
+              </div>
+              <button type="button" onClick={() => setStage('map')} className="shrink-0 px-1 text-sm font-extrabold text-brand-dark">
+                Change
+              </button>
             </div>
-            <button type="button" onClick={() => setStage('map')} className="shrink-0 px-1 text-sm font-extrabold text-brand-dark">
-              Change
-            </button>
+            <FieldError msg={errors.location} />
           </div>
         )}
 
         {showManual ? (
           <div className="grid gap-3 rounded-xl border border-dashed border-slate-300 p-3">
-            <input className={inputCls} placeholder="Area / street *" value={f.line2} onChange={set('line2')} autoComplete="address-line2" maxLength={150} />
+            <div className="grid gap-1">
+              <input data-err={!!errors.line2} className={inputCls(errors.line2)} placeholder="Area / street *" value={f.line2} onChange={set('line2')} autoComplete="address-line2" maxLength={150} />
+              <FieldError msg={errors.line2} />
+            </div>
             <div className="grid grid-cols-2 gap-3">
-              <input className={inputCls} placeholder="Pincode *" value={f.pincode} onChange={setDigits('pincode', 6)} inputMode="numeric" autoComplete="postal-code" />
-              <input className={inputCls} placeholder="City *" value={f.city} onChange={set('city')} autoComplete="address-level2" maxLength={60} />
+              <div className="grid gap-1">
+                <input data-err={!!errors.pincode} className={inputCls(errors.pincode)} placeholder="Pincode *" value={f.pincode} onChange={setDigits('pincode', 6)} inputMode="numeric" autoComplete="postal-code" />
+                <FieldError msg={errors.pincode} />
+              </div>
+              <div className="grid gap-1">
+                <input data-err={!!errors.city} className={inputCls(errors.city)} placeholder="City *" value={f.city} onChange={set('city')} autoComplete="address-level2" maxLength={60} />
+                <FieldError msg={errors.city} />
+              </div>
             </div>
           </div>
         ) : (
@@ -312,7 +404,10 @@ export default function AddressForm({ initial, loginMobile, isFirst, onSave, onC
               key={l.key}
               type="button"
               aria-pressed={f.label === l.key}
-              onClick={() => setF((s) => ({ ...s, label: l.key }))}
+              onClick={() => {
+                setErrors({});
+                setF((s) => ({ ...s, label: l.key }));
+              }}
               className={`flex h-11 items-center gap-1.5 rounded-xl border px-3 text-sm font-bold ${
                 f.label === l.key ? 'border-brand bg-brand-soft text-brand-dark' : 'border-slate-200 text-slate-700'
               }`}
@@ -326,25 +421,27 @@ export default function AddressForm({ initial, loginMobile, isFirst, onSave, onC
         {fields.map((fd, i) => (
           <div key={`${f.label}-${fd.k}`} className="grid gap-1">
             <input
-              className={inputCls}
+              data-err={!!errors[fd.k]}
+              className={inputCls(errors[fd.k])}
               placeholder={fd.placeholder}
               value={f[fd.k]}
               onChange={set(fd.k)}
               maxLength={80}
               enterKeyHint="next"
             />
-            {i === 0 && buildingMissing && (
+            <FieldError msg={errors[fd.k]} />
+            {i === 0 && !errors[fd.k] && buildingMissing && (
               <p className="px-1 text-xs font-semibold text-slate-500">
                 The map could not find the building name here. Please type it.
               </p>
             )}
-            {i === 0 && !buildingMissing && (f.label === 'home' || f.label === 'other') && (
+            {i === 0 && !errors[fd.k] && !buildingMissing && (f.label === 'home' || f.label === 'other') && (
               <p className="px-1 text-xs text-slate-500">Include your society or building name, like "A-402, Lilamani Heights".</p>
             )}
           </div>
         ))}
         <input
-          className={inputCls}
+          className={inputCls(false)}
           placeholder="Nearby landmark (optional)"
           value={f.landmark}
           onChange={set('landmark')}
@@ -353,15 +450,22 @@ export default function AddressForm({ initial, loginMobile, isFirst, onSave, onC
         />
 
         <p className="mt-2 text-sm text-slate-600">Enter your details for seamless delivery experience</p>
-        <input className={inputCls} placeholder="Your name *" value={f.name} onChange={set('name')} autoComplete="name" maxLength={60} enterKeyHint="next" />
-        <input
-          className={inputCls}
-          placeholder="Your phone number *"
-          value={f.mobile}
-          onChange={setDigits('mobile', 10)}
-          inputMode="numeric"
-          autoComplete="tel-national"
-        />
+        <div className="grid gap-1">
+          <input data-err={!!errors.name} className={inputCls(errors.name)} placeholder="Your name *" value={f.name} onChange={set('name')} autoComplete="name" maxLength={60} enterKeyHint="next" />
+          <FieldError msg={errors.name} />
+        </div>
+        <div className="grid gap-1">
+          <input
+            data-err={!!errors.mobile}
+            className={inputCls(errors.mobile)}
+            placeholder="Your phone number *"
+            value={f.mobile}
+            onChange={setDigits('mobile', 10)}
+            inputMode="numeric"
+            autoComplete="tel-national"
+          />
+          <FieldError msg={errors.mobile} />
+        </div>
 
         {!isFirst && !initial?.is_default && (
           <label className="flex h-11 items-center gap-2 text-sm font-semibold">
@@ -374,8 +478,6 @@ export default function AddressForm({ initial, loginMobile, isFirst, onSave, onC
             Make this my default address
           </label>
         )}
-
-        {error && <p className="text-sm font-semibold text-tomato">{error}</p>}
       </div>
 
       {/* Footer */}
