@@ -11,7 +11,7 @@ export default function StoreCard({ store, serves, pin }) {
     ? mediaUrl(store.logo)
     : null;
 
-  // Closed store: the whole card goes grey and faded (like Zomato). It still opens, so people can browse.
+  // Closed store: still listed, but dark and black-and-white (like Zomato). It still opens, so people can browse.
   return (
     <Link
       to={`/s/${store.slug}`}
@@ -19,18 +19,19 @@ export default function StoreCard({ store, serves, pin }) {
       className={`group flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white transition ${
         open
           ? 'active:border-brand sm:hover:border-brand sm:hover:shadow-md'
-          : 'opacity-60 grayscale sm:hover:opacity-80'
+          : 'border-slate-300 bg-slate-100 grayscale'
       }`}
     >
       <div className="relative grid h-32 place-items-center overflow-hidden border-b border-slate-200 bg-white">
         {logo ? (
-          // contain, not cover: wide and tall logos are shown whole instead of being cut off
+          // absolute + contain: the logo fits inside the box whole. (In this grid box a plain h-full
+          // does not limit the height, so the image grew to its natural size and was cut off.)
           <img
             src={logo}
             alt={store.name}
             loading="lazy"
             onError={() => setLogoBroken(true)}
-            className={`h-full w-full object-contain p-3 transition-transform ${
+            className={`absolute inset-0 h-full w-full object-contain p-3 transition-transform ${
               open ? 'sm:group-hover:scale-105' : ''
             }`}
           />
@@ -41,8 +42,15 @@ export default function StoreCard({ store, serves, pin }) {
         )}
 
         {!open && (
-          <div className="absolute inset-x-0 bottom-0 z-10 bg-black/75 px-2 py-1 text-center text-xs font-bold text-white">
-            {store.open_time ? `Closed now · Opens at ${clock(store.open_time)}` : 'Closed now'}
+          <div className="absolute inset-0 z-10 grid place-items-center bg-black/65 px-3 text-center">
+            <div>
+              <p className="text-base font-extrabold uppercase tracking-wide text-white">Closed now</p>
+              {store.closed_reason !== 'branch_closed' && store.open_time && (
+                <p className="mt-0.5 text-xs font-semibold text-white/85">
+                  Opens at {clock(store.open_time)}
+                </p>
+              )}
+            </div>
           </div>
         )}
 
@@ -55,7 +63,7 @@ export default function StoreCard({ store, serves, pin }) {
         </span>
       </div>
 
-      <div className="flex flex-1 flex-col gap-1 p-3.5">
+      <div className={`flex flex-1 flex-col gap-1 p-3.5 ${open ? '' : 'opacity-70'}`}>
         <h3 className="truncate text-base font-extrabold leading-tight">
           {store.name}
         </h3>

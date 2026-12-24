@@ -287,7 +287,11 @@ function StorePage({ slug }) {
       {!store.is_open_now && (
         <p className="bg-red-50 px-4 py-2 text-sm text-tomato">
           This store is closed right now.
-          {store.open_time ? ` Orders open at ${clock(store.open_time)}.` : ''} You can still browse.
+          {/* "Opens at" only when it is closed by its hours; a branch the owner closed has no reopening time */}
+          {store.closed_reason !== 'branch_closed' && store.open_time
+            ? ` Orders open at ${clock(store.open_time)}.`
+            : ''}{' '}
+          You can still browse.
         </p>
       )}
 
