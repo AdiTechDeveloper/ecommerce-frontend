@@ -1,4 +1,3 @@
-
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { clock, mediaUrl, money } from '../api.js';
@@ -12,21 +11,27 @@ export default function StoreCard({ store, serves, pin }) {
     ? mediaUrl(store.logo)
     : null;
 
+  // Closed store: the whole card goes grey and faded (like Zomato). It still opens, so people can browse.
   return (
     <Link
       to={`/s/${store.slug}`}
-      className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white transition-shadow active:border-brand sm:hover:border-brand sm:hover:shadow-md p-6"
+      aria-label={open ? store.name : `${store.name} (closed now)`}
+      className={`group flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white transition ${
+        open
+          ? 'active:border-brand sm:hover:border-brand sm:hover:shadow-md'
+          : 'opacity-60 grayscale sm:hover:opacity-80'
+      }`}
     >
-      <div className="relative grid h-28 place-items-center overflow-hidden border-b border-slate-200">
-
+      <div className="relative grid h-32 place-items-center overflow-hidden border-b border-slate-200 bg-white">
         {logo ? (
+          // contain, not cover: wide and tall logos are shown whole instead of being cut off
           <img
             src={logo}
             alt={store.name}
             loading="lazy"
             onError={() => setLogoBroken(true)}
-            className={`absolute inset-0 h-full w-full object-cover transition-transform sm:group-hover:scale-105 ${
-              open ? '' : 'grayscale'
+            className={`h-full w-full object-contain p-3 transition-transform ${
+              open ? 'sm:group-hover:scale-105' : ''
             }`}
           />
         ) : (
@@ -36,12 +41,14 @@ export default function StoreCard({ store, serves, pin }) {
         )}
 
         {!open && (
-          <div className="absolute inset-0 z-10 bg-black/50 pointer-events-none" />
+          <div className="absolute inset-x-0 bottom-0 z-10 bg-black/75 px-2 py-1 text-center text-xs font-bold text-white">
+            {store.open_time ? `Closed now · Opens at ${clock(store.open_time)}` : 'Closed now'}
+          </div>
         )}
 
         <span
-          className={`absolute right-1 top-0 z-20 rounded-md px-2 py-0.5 text-[11px] font-extrabold ${
-            open ? 'bg-brand text-white' : 'bg-white text-tomato'
+          className={`absolute right-2 top-2 z-20 rounded-md px-2 py-0.5 text-[11px] font-extrabold ${
+            open ? 'bg-brand text-white' : 'bg-slate-800 text-white'
           }`}
         >
           {open ? 'OPEN' : 'CLOSED'}

@@ -3,7 +3,12 @@ import { useSearchParams } from 'react-router-dom';
 import { getStores } from '../api.js';
 import Pagination from '../components/Pagination.jsx';
 import StoreCard from '../components/StoreCard.jsx';
-import { autoDetectOnFirstVisit, setLocationFromPincode } from '../location.js';
+import {
+  autoDetectOnFirstVisit,
+  openLocationSheet,
+  setLocationFromPincode,
+  useLocationState,
+} from '../location.js';
 import { usePincode } from '../pincode.js';
 
 const PAGE_SIZE = 12;
@@ -32,29 +37,17 @@ export default function HomePage() {
   // The API is called again only when a pincode is typed, not for store names
   const pincode = isPincode(text) ? text : '';
 
-  // Customer's saved location (GPS or typed earlier). Stores that deliver there come first.
+  // Only stores that deliver to the customer's location are listed (like Zomato).
+  // A pincode typed in the search box wins over the saved one (GPS or typed earlier).
   const savedPin = usePincode();
-  const nearPin = !pincode && isPincode(savedPin) ? savedPin : '';
-  const [servingSlugs, setServingSlugs] = useState(null); // Set of store slugs, or null = unknown
+  const { loc } = useLocationState();
+  const activePin = pincode || (isPincode(savedPin) ? savedPin : '');
+  const areaName = !pincode && loc?.pincode === activePin ? loc?.area || loc?.city || '' : '';
 
   // First visit: ask the browser for location (pincode + area are filled in automatically)
   useEffect(() => {
     autoDetectOnFirstVisit();
   }, []);
-
-  useEffect(() => {
-    if (!nearPin) {
-      setServingSlugs(null);
-      return undefined;
-    }
-    let cancelled = false;
-    getStores(nearPin)
-      .then((res) => !cancelled && setServingSlugs(new Set((res.data || []).map((s) => s.slug))))
-      .catch(() => !cancelled && setServingSlugs(null)); // not critical: list still works without the marks
-    return () => {
-      cancelled = true;
-    };
-  }, [nearPin]);
 
   // Remember the typed pincode (checked by the backend, so the area name shows in the header too)
   useEffect(() => {
@@ -62,17 +55,24 @@ export default function HomePage() {
   }, [pincode]);
 
   useEffect(() => {
+    // No location yet: nothing to list; the page asks for the location instead
+    if (!activePin) {
+      setStores([]);
+      setError('');
+      setLoading(false);
+      return undefined;
+    }
     let cancelled = false;
     setLoading(true);
     setError('');
-    getStores(pincode) // empty pincode returns all stores
+    getStores(activePin) // backend returns only the stores that deliver to this pincode
       .then((res) => !cancelled && setStores(res.data || []))
       .catch((e) => !cancelled && setError(e.message))
       .finally(() => !cancelled && setLoading(false));
     return () => {
       cancelled = true;
     };
-  }, [pincode, retry]);
+  }, [activePin, retry]);
 
   // Match name / address / slug. Every word must match. Open stores come first.
   const filtered = useMemo(() => {
@@ -86,16 +86,11 @@ export default function HomePage() {
         });
       }
     }
-    // Delivers to me first, then open stores
-    const rank = (s) =>
-      (s.is_open_now ? 2 : 0) +
-      (servingSlugs?.has(s.slug) ? 1 : 0);
+    // Open stores first, closed ones at the end (the backend already sorts by name)
+    return [...list].sort((a, b) => Number(!!b.is_open_now) - Number(!!a.is_open_now));
+  }, [stores, text, pincode]);
 
-    return [...list].sort((a, b) => rank(b) - rank(a));
-  }, [stores, text, pincode, servingSlugs]);
-
-  const showServing = !!nearPin && !!servingSlugs;
-  const servingCount = showServing ? filtered.filter((s) => servingSlugs.has(s.slug)).length : 0;
+  const openCount = filtered.filter((s) => s.is_open_now).length;
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const page = Math.min(Math.max(Number.isFinite(rawPage) ? rawPage : 1, 1), totalPages);
@@ -127,20 +122,34 @@ export default function HomePage() {
 
       <div className="mb-4 flex items-end justify-between gap-3">
         <h1 className="text-xl font-extrabold tracking-tight sm:text-2xl">
-          {searching ? 'Search results' : 'All stores'}
+          {searching
+            ? 'Search results'
+            : activePin
+              ? `Stores near ${areaName || activePin}`
+              : 'Stores near you'}
         </h1>
         {!loading && !error && filtered.length > 0 && (
           <p className="text-sm text-slate-500" aria-live="polite">
-            {pincode
-              ? `${filtered.length} ${filtered.length === 1 ? 'store delivers' : 'stores deliver'} to ${pincode}`
-              : showServing
-                ? `${servingCount} of ${filtered.length} stores deliver to ${nearPin}`
-                : `${filtered.length} ${filtered.length === 1 ? 'store' : 'stores'}`}
+            {`${filtered.length} ${filtered.length === 1 ? 'store delivers' : 'stores deliver'} to ${activePin}`}
+            {openCount < filtered.length ? ` · ${openCount} open now` : ''}
           </p>
         )}
       </div>
 
-      {loading ? (
+      {!activePin ? (
+        <div className="grid justify-items-center gap-3 rounded-2xl border border-slate-200 py-12 text-center">
+          <h2 className="text-lg font-bold">Set your location to see stores</h2>
+          <p className="max-w-sm text-slate-500">
+            We show the stores that deliver to your area. Allow location or enter your pincode.
+          </p>
+          <button
+            className="rounded-xl bg-brand px-5 py-3 font-bold text-white active:bg-brand-dark"
+            onClick={openLocationSheet}
+          >
+            Choose location
+          </button>
+        </div>
+      ) : loading ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {Array.from({ length: 6 }, (_, i) => (
             <div key={i} className="h-56 animate-pulse rounded-2xl bg-slate-100" />
@@ -160,12 +169,21 @@ export default function HomePage() {
       ) : filtered.length === 0 ? (
         <div className="grid justify-items-center gap-3 py-12 text-center">
           <h2 className="text-lg font-bold">
-            {pincode
-              ? 'No store delivers to this pincode yet'
-              : searching
-                ? 'No store found with that name'
-                : 'No stores are online yet'}
+            {searching && !pincode && stores.length > 0
+              ? 'No store found with that name'
+              : `No store delivers to ${activePin} yet`}
           </h2>
+          {!searching && (
+            <>
+              <p className="text-slate-500">Try another pincode or location.</p>
+              <button
+                className="rounded-xl bg-brand px-5 py-3 font-bold text-white active:bg-brand-dark"
+                onClick={openLocationSheet}
+              >
+                Change location
+              </button>
+            </>
+          )}
           {searching && (
             <>
               <p className="text-slate-500">Try another name, area or pincode.</p>
@@ -173,7 +191,7 @@ export default function HomePage() {
                 className="rounded-xl bg-brand px-5 py-3 font-bold text-white active:bg-brand-dark"
                 onClick={clearSearch}
               >
-                Show all stores
+                Clear search
               </button>
             </>
           )}
@@ -182,12 +200,7 @@ export default function HomePage() {
         <>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {pageItems.map((s) => (
-              <StoreCard
-                key={s.slug}
-                store={s}
-                serves={showServing ? servingSlugs.has(s.slug) : undefined}
-                pin={nearPin}
-              />
+              <StoreCard key={s.slug} store={s} />
             ))}
           </div>
           <Pagination page={page} totalPages={totalPages} onChange={goToPage} />
